@@ -1,0 +1,204 @@
+#include "report.hpp"
+
+#include <algorithm>
+#include <set>
+
+namespace fs = std::filesystem;
+
+namespace gdalwhy {
+
+namespace {
+
+std::string majorMinor(const std::string& version) {
+    const auto first = version.find('.');
+    if (first == std::string::npos) {
+        return version;
+    }
+    return version.substr(0, version.find('.', first + 1));
+}
+
+bool olderLayout(const ProjDatabase& a, const ProjDatabase& b) {
+    return a.layoutMajor != b.layoutMajor ? a.layoutMajor < b.layoutMajor
+                                          : a.layoutMinor < b.layoutMinor;
+}
+
+std::string layout(const ProjDatabase& database) {
+    return std::to_string(database.layoutMajor) + "." + std::to_string(database.layoutMinor);
+}
+
+// The proj.db installed alongside a library, at <prefix>/share/proj or a wheel's proj_data.
+const Database* databaseFor(const Report& report, const fs::path& library) {
+    const fs::path directory = library.parent_path();
+    std::vector<fs::path> expected = {
+        directory.parent_path() / "share" / "proj",
+        directory.parent_path() / "proj_data",
+        directory.parent_path() / "proj_dir" / "share" / "proj",
+        // Debian-style multiarch: /usr/lib/<triplet>/libproj.so uses /usr/share/proj.
+        directory.parent_path().parent_path() / "share" / "proj",
+    };
+    // auditwheel and delvewheel put libraries in <package>.libs, next to the package.
+    if (directory.extension() == ".libs") {
+        const fs::path package = directory.parent_path() / directory.stem();
+        expected.push_back(package / "proj_data");
+        expected.push_back(package / "proj_dir" / "share" / "proj");
+    }
+    for (const auto& candidate : expected) {
+        for (const auto& database : report.databases) {
+            if (database.path.parent_path() == candidate) {
+                return &database;
+            }
+        }
+    }
+    return nullptr;
+}
+
+const Library* libraryAt(const Report& report, const fs::path& path) {
+    for (const auto& library : report.libraries) {
+        if (library.path == path) {
+            return &library;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<const Library*> librariesInUse(const Report& report) {
+    std::vector<const Library*> used;
+    for (const auto& module : report.modules) {
+        for (const auto& path : module.loaded) {
+            if (const Library* library = libraryAt(report, path)) {
+                used.push_back(library);
+            }
+        }
+    }
+    for (const auto& library : report.libraries) {
+        if (library.onSearchPath) {
+            used.push_back(&library);
+        }
+    }
+    return used;
+}
+
+void checkVariables(const Report& report, std::vector<Finding>& findings) {
+    for (const auto& variable : report.variables) {
+        const std::string unset = "Unset " + variable.name + ", or point it at the matching directory.";
+        if (!variable.directoryExists) {
+            findings.push_back({Severity::Error,
+                                variable.name + " points to " + variable.value + ", which does not exist.",
+                                unset});
+            continue;
+        }
+        if (variable.name != "PROJ_DATA" && variable.name != "PROJ_LIB") {
+            continue;
+        }
+        if (!variable.hasProjDatabase) {
+            findings.push_back({Severity::Error,
+                                variable.name + " points to " + variable.value + ", which has no proj.db.",
+                                unset});
+            continue;
+        }
+        if (!variable.database) {
+            findings.push_back({Severity::Error,
+                                "The proj.db in " + variable.name + " cannot be read.",
+                                unset});
+            continue;
+        }
+        for (const Library* library : librariesInUse(report)) {
+            const Database* own = databaseFor(report, library->path);
+            if (library->kind != Kind::Proj || own == nullptr || !own->contents) {
+                continue;
+            }
+            if (olderLayout(*variable.database, *own->contents)) {
+                findings.push_back(
+                    {Severity::Error,
+                     variable.name + " selects a proj.db with layout " + layout(*variable.database) +
+                         ", but " + library->path.string() + " ships with layout " +
+                         layout(*own->contents) + ". PROJ will reject the older database.",
+                     unset});
+                break;
+            }
+        }
+    }
+}
+
+void checkCopies(const Report& report, Kind kind, std::vector<Finding>& findings) {
+    const std::string name = kind == Kind::Gdal ? "GDAL" : "PROJ";
+    std::set<std::string> onPath;
+    for (const auto& library : report.libraries) {
+        if (library.kind == kind && library.onSearchPath && !library.version.empty()) {
+            onPath.insert(library.version);
+        }
+    }
+    if (onPath.size() > 1) {
+        std::string versions;
+        for (const auto& version : onPath) {
+            versions += (versions.empty() ? "" : ", ") + version;
+        }
+        findings.push_back({Severity::Warning,
+                            "Your search paths expose several " + name + " versions: " + versions + ".",
+                            "Keep one installation on PATH and the library path."});
+    }
+}
+
+void checkModules(const Report& report, std::vector<Finding>& findings) {
+    for (const auto& module : report.modules) {
+        if (!module.installed) {
+            continue;
+        }
+        const std::string python = report.python ? report.python->string() : "python";
+        if (!module.error.empty()) {
+            findings.push_back({Severity::Error,
+                                "Python cannot import " + module.name + ": " + module.error,
+                                "Reinstall it into this interpreter: " + python +
+                                    " -m pip install --force-reinstall --no-cache-dir " +
+                                    (module.name == "osgeo" ? "gdal" : module.name)});
+            continue;
+        }
+        if (module.name != "osgeo" || module.packageVersion.empty()) {
+            continue;
+        }
+        for (const auto& path : module.loaded) {
+            const Library* library = libraryAt(report, path);
+            if (library == nullptr || library->kind != Kind::Gdal || library->version.empty()) {
+                continue;
+            }
+            if (majorMinor(library->version) != majorMinor(module.packageVersion)) {
+                findings.push_back(
+                    {Severity::Error,
+                     "The GDAL Python package is " + module.packageVersion + " but it loads GDAL " +
+                         library->version + " from " + library->path.string() + ".",
+                     python + " -m pip install --force-reinstall --no-cache-dir gdal==" + library->version});
+            }
+        }
+    }
+}
+
+}
+
+std::vector<Finding> diagnose(const Report& report) {
+    std::vector<Finding> findings;
+    checkVariables(report, findings);
+    checkModules(report, findings);
+    checkCopies(report, Kind::Gdal, findings);
+    checkCopies(report, Kind::Proj, findings);
+
+    for (const auto& library : report.libraries) {
+        if (!library.error.empty()) {
+            findings.push_back({library.onSearchPath ? Severity::Error : Severity::Warning,
+                                library.path.string() + " cannot be loaded: " + library.error,
+                                "Reinstall the package that provides this file, or remove it."});
+        }
+    }
+
+    const bool hasGdal = std::any_of(report.libraries.begin(), report.libraries.end(),
+                                     [](const Library& l) { return l.kind == Kind::Gdal; });
+    if (!hasGdal) {
+        findings.push_back({Severity::Warning, "No GDAL library was found.",
+                            "Install GDAL, or pass its location with --path."});
+    }
+    std::stable_sort(findings.begin(), findings.end(), [](const Finding& a, const Finding& b) {
+        return a.severity < b.severity;
+    });
+    return findings;
+}
+
+}

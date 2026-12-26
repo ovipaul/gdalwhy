@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+
+  system-gdal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgdal-dev gdal-bin python3-gdal
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: Detects a working installation
+        run: |
+          build/gdalwhy --python /usr/bin/python3 | tee report.txt
+          grep -q 'libgdal.*loaded by Python' report.txt
+          grep -q 'libproj.*loaded by Python' report.txt
+          grep -q 'osgeo' report.txt
+      - name: Detects a missing PROJ directory
+        run: |
+          status=0
+          PROJ_DATA=/nonexistent build/gdalwhy --python /usr/bin/python3 > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'does not exist' report.txt
+      - name: Detects an outdated proj.db
+        run: |
+          python3 tests/make_fixtures.py fixtures
+          status=0
+          PROJ_DATA=$PWD/fixtures/old build/gdalwhy --python /usr/bin/python3 > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'older database' report.txt

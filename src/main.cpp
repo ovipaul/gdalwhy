@@ -1,0 +1,153 @@
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "library.hpp"
+#include "platform.hpp"
+#include "report.hpp"
+#include "scan.hpp"
+
+namespace {
+
+using namespace gdalwhy;
+
+constexpr const char* usage =
+    "Usage: gdalwhy [--python PATH] [--path DIR]...\n"
+    "\n"
+    "Finds GDAL and PROJ installations and explains what is wrong with them.\n"
+    "\n"
+    "  --python PATH  check this interpreter instead of the first one on PATH\n"
+    "  --path DIR     also search this directory or installation prefix\n"
+    "  --version      print the version\n"
+    "  --help         print this help\n"
+    "\n"
+    "Exit status: 0 if no errors were found, 1 if there are errors, 2 for bad usage.\n";
+
+void printLibraries(const Report& report, Kind kind) {
+    std::set<std::filesystem::path> imported;
+    for (const auto& module : report.modules) {
+        imported.insert(module.loaded.begin(), module.loaded.end());
+    }
+    std::cout << (kind == Kind::Gdal ? "GDAL libraries\n" : "\nPROJ libraries\n");
+    bool any = false;
+    for (const auto& library : report.libraries) {
+        if (library.kind != kind) {
+            continue;
+        }
+        any = true;
+        std::cout << "  " << (library.version.empty() ? "unknown" : library.version) << "  "
+                  << library.path.string();
+        if (library.onSearchPath) {
+            std::cout << "  [search path]";
+        }
+        if (imported.count(library.path) != 0) {
+            std::cout << "  [loaded by Python]";
+        }
+        std::cout << "\n";
+    }
+    if (!any) {
+        std::cout << "  none found\n";
+    }
+}
+
+void print(const Report& report, const std::vector<Finding>& findings) {
+    printLibraries(report, Kind::Gdal);
+    printLibraries(report, Kind::Proj);
+
+    std::cout << "\nPROJ databases\n";
+    for (const auto& database : report.databases) {
+        std::cout << "  ";
+        if (database.contents) {
+            std::cout << "layout " << database.contents->layoutMajor << "."
+                      << database.contents->layoutMinor << ", PROJ " << database.contents->projVersion;
+        } else {
+            std::cout << "unreadable";
+        }
+        std::cout << "  " << database.path.string() << "\n";
+    }
+    if (report.databases.empty()) {
+        std::cout << "  none found\n";
+    }
+
+    std::cout << "\nEnvironment\n";
+    for (const auto& variable : report.variables) {
+        std::cout << "  " << variable.name << "=" << variable.value << "\n";
+    }
+    if (report.variables.empty()) {
+        std::cout << "  no GDAL or PROJ variables set\n";
+    }
+
+    std::cout << "\nPython\n";
+    if (!report.python) {
+        std::cout << "  no interpreter found\n";
+    } else {
+        std::cout << "  " << report.python->string() << "\n";
+        if (!report.pythonError.empty()) {
+            std::cout << "  could not run: " << report.pythonError << "\n";
+        }
+        for (const auto& module : report.modules) {
+            if (module.installed) {
+                std::cout << "  " << module.name << " " << module.packageVersion
+                          << (module.error.empty() ? "" : "  import failed") << "\n";
+            }
+        }
+    }
+
+    std::cout << "\n";
+    if (findings.empty()) {
+        std::cout << "No problems found.\n";
+        return;
+    }
+    for (const auto& finding : findings) {
+        std::cout << (finding.severity == Severity::Error ? "ERROR: " : "WARNING: ")
+                  << finding.problem << "\n  Fix: " << finding.fix << "\n";
+    }
+}
+
+}
+
+int main(int argc, char** argv) {
+    const std::vector<std::string> arguments(argv + 1, argv + argc);
+
+    if (arguments.size() == 3 && arguments[0] == "--probe") {
+        const Kind kind = arguments[1] == "gdal" ? Kind::Gdal : Kind::Proj;
+        return probeLibrary(kind, arguments[2]);
+    }
+
+    Options options;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const std::string& argument = arguments[i];
+        if (argument == "--help") {
+            std::cout << usage;
+            return 0;
+        }
+        if (argument == "--version") {
+            std::cout << "gdalwhy " << GDALWHY_VERSION << "\n";
+            return 0;
+        }
+        if (argument == "--python" && i + 1 < arguments.size()) {
+            options.python = arguments[++i];
+        } else if (argument == "--path" && i + 1 < arguments.size()) {
+            options.extraPaths.emplace_back(arguments[++i]);
+        } else {
+            std::cerr << "gdalwhy: bad argument: " << argument << "\n\n" << usage;
+            return 2;
+        }
+    }
+
+    try {
+        const Report report = scan(options, selfPath(argv[0]));
+        const std::vector<Finding> findings = diagnose(report);
+        print(report, findings);
+        for (const auto& finding : findings) {
+            if (finding.severity == Severity::Error) {
+                return 1;
+            }
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "gdalwhy: " << error.what() << "\n";
+        return 2;
+    }
+}
