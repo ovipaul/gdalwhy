@@ -37,6 +37,9 @@ struct PythonModule {
     std::string error;
     std::string packageVersion;
     std::vector<std::filesystem::path> loaded;
+    // Only filled in for osgeo, whose array support needs NumPy.
+    std::string numpyVersion{};
+    std::string arrayError{};
 };
 
 struct Report {

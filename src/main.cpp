@@ -90,6 +90,10 @@ void print(const Report& report, const std::vector<Finding>& findings) {
             if (module.installed) {
                 std::cout << "  " << module.name << " " << module.packageVersion
                           << (module.error.empty() ? "" : "  import failed") << "\n";
+                if (!module.numpyVersion.empty()) {
+                    std::cout << "  numpy " << module.numpyVersion
+                              << (module.arrayError.empty() ? "" : "  array support failed") << "\n";
+                }
             }
         }
     }

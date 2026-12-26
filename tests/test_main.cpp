@@ -104,6 +104,18 @@ void testModules() {
     EXPECT(mentions(diagnose(report), "cannot import osgeo"));
 }
 
+void testArraySupport() {
+    Report report;
+    report.libraries.push_back(library(Kind::Gdal, "/opt/a/lib/libgdal.so", "3.8.4", false));
+    report.modules.push_back({"osgeo", true, "", "3.8.4", {"/opt/a/lib/libgdal.so"}, "2.1.0", ""});
+    EXPECT(diagnose(report).empty());
+
+    report.modules[0].arrayError = "cannot import name '_gdal_array'";
+    const auto findings = diagnose(report);
+    EXPECT(mentions(findings, "NumPy 2.1.0"));
+    EXPECT(findings.size() == 1 && findings[0].fix.find("gdal==3.8.4") != std::string::npos);
+}
+
 void testCopies() {
     Report report;
     report.libraries.push_back(library(Kind::Gdal, "/a/libgdal.so", "3.9.0", true));
@@ -137,6 +149,7 @@ int main(int argc, char** argv) {
     testProjDatabase(argv[1]);
     testOlderDatabase();
     testModules();
+    testArraySupport();
     testCopies();
     testRun(selfPath(argv[0]));
     return failures == 0 ? 0 : 1;

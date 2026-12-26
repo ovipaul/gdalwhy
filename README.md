@@ -69,6 +69,8 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
   with the version each one reports
 - Which libraries `osgeo`, `rasterio`, `fiona`, `pyogrio` and `pyproj` load
 - Modules that fail to import
+- `osgeo.gdal_array` failing because the bindings were built without NumPy or against another
+  major version
 - A GDAL Python package that does not match the GDAL library it loads
 - `GDAL_DATA`, `GDAL_DRIVER_PATH`, `PROJ_DATA` and `PROJ_LIB` pointing to the wrong place
 - A `proj.db` older than the one that ships with the PROJ library in use
@@ -79,7 +81,7 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
 - It only finds libraries in the places above. Use `--path` for anything else.
 - Loading a library to ask its version runs that library's startup code. Each one is loaded in a
   separate process, so a crash does not stop the report.
-- It does not yet check NumPy compatibility or missing format drivers.
+- It does not yet check for missing format drivers.
 - It suggests fixes but never changes your system.
 
 ## Tests
@@ -90,7 +92,8 @@ ctest --test-dir build -C Release --output-on-failure
 
 The tests need Python 3 to generate their `proj.db` files. CI also runs `gdalwhy` against GDAL from
 Ubuntu packages and, on Windows, from conda-forge, and against an older GDAL Python package built
-with a newer system library.
+with a newer system library. It also breaks NumPy support in two ways and confirms that the
+suggested fix repairs it.
 
 ## License
 

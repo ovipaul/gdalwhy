@@ -139,6 +139,31 @@ void checkCopies(const Report& report, Kind kind, std::vector<Finding>& findings
     }
 }
 
+// Bindings compiled without NumPy, or against a different major version, import as osgeo.gdal
+// but fail on osgeo.gdal_array.
+void checkArraySupport(const Report& report, const PythonModule& module, const std::string& python,
+                       std::vector<Finding>& findings) {
+    if (module.arrayError.empty()) {
+        return;
+    }
+    std::string requirement = "gdal";
+    for (const auto& path : module.loaded) {
+        const Library* library = libraryAt(report, path);
+        if (library != nullptr && library->kind == Kind::Gdal && !library->version.empty()) {
+            requirement += "==" + library->version;
+        }
+    }
+    findings.push_back(
+        {Severity::Error,
+         "osgeo.gdal_array cannot be imported with NumPy " + module.numpyVersion + ": " +
+             module.arrayError,
+         "Rebuild the bindings against this NumPy: " + python +
+             " -m pip install setuptools wheel, then " + python +
+             " -m pip install --force-reinstall --no-deps --no-cache-dir --no-build-isolation " +
+             requirement + ". If GDAL came from conda or a system package, reinstall it with that "
+             "tool instead."});
+}
+
 void checkModules(const Report& report, std::vector<Finding>& findings) {
     for (const auto& module : report.modules) {
         if (!module.installed) {
@@ -152,6 +177,9 @@ void checkModules(const Report& report, std::vector<Finding>& findings) {
                                     " -m pip install --force-reinstall --no-cache-dir " +
                                     (module.name == "osgeo" ? "gdal" : module.name)});
             continue;
+        }
+        if (module.name == "osgeo") {
+            checkArraySupport(report, module, python, findings);
         }
         if (module.name != "osgeo" || module.packageVersion.empty()) {
             continue;

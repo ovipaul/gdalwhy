@@ -42,6 +42,19 @@ def loaded():
     return names
 
 name = sys.argv[1]
+if name == "array":
+    if importlib.util.find_spec("numpy") is None:
+        sys.exit()
+    try:
+        from importlib.metadata import version
+        print("numpy=" + version("numpy"), flush=True)
+    except Exception:
+        print("numpy=unknown", flush=True)
+    try:
+        importlib.import_module("osgeo.gdal_array")
+    except BaseException as error:
+        print("error=" + " ".join(str(error).split()))
+    sys.exit()
 if name == "site":
     print("site=" + sysconfig.get_paths()["purelib"])
     print("site=" + sysconfig.get_paths()["platlib"])
@@ -204,6 +217,20 @@ void scanSystem(Scanner& scanner, const Options& options) {
     }
 }
 
+void checkArraySupport(const std::string& python, const fs::path& script, PythonModule& module) {
+    const CommandResult result = run({python, script.string(), "array"});
+    for (const auto& [key, value] : keyValues(result.output)) {
+        if (key == "numpy") {
+            module.numpyVersion = value;
+        } else if (key == "error") {
+            module.arrayError = value;
+        }
+    }
+    if (result.status != 0 && module.arrayError.empty()) {
+        module.arrayError = "the interpreter crashed during import";
+    }
+}
+
 void scanPython(Report& report, Scanner& scanner) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path script =
@@ -237,6 +264,9 @@ void scanPython(Report& report, Scanner& scanner) {
             }
             if (module.installed && result.status != 0 && module.error.empty()) {
                 module.error = "the interpreter crashed during import";
+            }
+            if (module.name == "osgeo" && module.installed && module.error.empty()) {
+                checkArraySupport(python, script, module);
             }
             report.modules.push_back(module);
         }
