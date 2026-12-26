@@ -59,6 +59,39 @@ if name == "site":
     print("site=" + sysconfig.get_paths()["purelib"])
     print("site=" + sysconfig.get_paths()["platlib"])
     sys.exit()
+if name == "drivers":
+    from osgeo import gdal
+    gdal.AllRegister()
+    for index in range(gdal.GetDriverCount()):
+        print("driver=" + gdal.GetDriver(index).ShortName)
+    if len(sys.argv) > 2:
+        gdal.UseExceptions()
+        try:
+            gdal.OpenEx(sys.argv[2])
+            print("opened=1")
+        except Exception as error:
+            print("open_error=" + " ".join(str(error).split()))
+    sys.stdout.flush()
+    configured = os.environ.get("GDAL_DRIVER_PATH")
+    directories = []
+    if configured and configured != "disable":
+        directories = configured.split(os.pathsep)
+    elif not configured:
+        for library in loaded():
+            if os.path.basename(library).lower().startswith(("libgdal", "gdal")):
+                parent = os.path.dirname(library)
+                directories.append(os.path.join(parent, "gdalplugins"))
+                directories.append(os.path.join(os.path.dirname(parent), "lib", "gdalplugins"))
+    options = {"winmode": 0} if sys.platform == "win32" else {}
+    for directory in sorted({os.path.realpath(d) for d in directories if os.path.isdir(d)}):
+        for file in sorted(os.listdir(directory)):
+            if file.endswith((".so", ".dll", ".dylib")):
+                path = os.path.join(directory, file)
+                try:
+                    ctypes.CDLL(path, **options)
+                except OSError as error:
+                    print("broken=" + path + "\t" + " ".join(str(error).split()))
+    sys.exit()
 if importlib.util.find_spec(name) is None:
     sys.exit()
 print("installed=1")
@@ -231,6 +264,31 @@ void checkArraySupport(const std::string& python, const fs::path& script, Python
     }
 }
 
+void checkDrivers(Report& report, const std::string& python, const fs::path& script) {
+    std::vector<std::string> command = {python, script.string(), "drivers"};
+    if (report.file && report.file->exists) {
+        command.push_back(report.file->path.string());
+    }
+    const CommandResult result = run(command);
+    for (const auto& [key, value] : keyValues(result.output)) {
+        if (key == "driver") {
+            report.drivers.names.push_back(value);
+        } else if (key == "opened") {
+            report.file->opened = true;
+        } else if (key == "open_error") {
+            report.file->error = value;
+        } else if (key == "broken") {
+            const auto tab = value.find('\t');
+            report.drivers.brokenPlugins.push_back(
+                {value.substr(0, tab), tab == std::string::npos ? "" : value.substr(tab + 1)});
+        }
+    }
+    report.drivers.checked = !report.drivers.names.empty();
+    if (result.status != 0) {
+        report.drivers.error = "the interpreter failed while checking drivers";
+    }
+}
+
 void scanPython(Report& report, Scanner& scanner) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path script =
@@ -267,6 +325,7 @@ void scanPython(Report& report, Scanner& scanner) {
             }
             if (module.name == "osgeo" && module.installed && module.error.empty()) {
                 checkArraySupport(python, script, module);
+                checkDrivers(report, python, script);
             }
             report.modules.push_back(module);
         }
@@ -332,6 +391,11 @@ Report scan(const Options& options, const fs::path& self) {
     Report report;
     Scanner scanner(report);
     scanSystem(scanner, options);
+
+    if (options.file) {
+        std::error_code error;
+        report.file = DataFile{*options.file, fs::exists(*options.file, error), false, ""};
+    }
 
     report.python = options.python;
     for (const char* name : {"python3", "python"}) {

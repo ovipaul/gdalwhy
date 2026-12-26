@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <set>
 
+#include "formats.hpp"
+
 namespace fs = std::filesystem;
 
 namespace gdalwhy {
@@ -200,12 +202,60 @@ void checkModules(const Report& report, std::vector<Finding>& findings) {
     }
 }
 
+void checkDrivers(const Report& report, std::vector<Finding>& findings) {
+    for (const auto& plugin : report.drivers.brokenPlugins) {
+        findings.push_back({Severity::Error,
+                            "GDAL plugin " + plugin.path.string() + " cannot be loaded: " + plugin.error,
+                            "Reinstall the package that provides this plugin and its dependencies."});
+    }
+    if (!report.drivers.error.empty()) {
+        findings.push_back({Severity::Error, "GDAL drivers could not be checked: " + report.drivers.error,
+                            "Check the GDAL plugins in this installation."});
+    }
+}
+
+void checkFile(const Report& report, std::vector<Finding>& findings) {
+    if (!report.file) {
+        return;
+    }
+    const std::string path = report.file->path.string();
+    if (!report.file->exists) {
+        findings.push_back({Severity::Error, path + " does not exist.", "Check the path."});
+        return;
+    }
+    if (!report.drivers.checked) {
+        findings.push_back({Severity::Error, path + " could not be checked, because osgeo is not usable.",
+                            "Pass --python with an interpreter that can import osgeo."});
+        return;
+    }
+    const auto format = formatFor(report.file->path);
+    if (format) {
+        const auto& names = report.drivers.names;
+        const bool available =
+            std::any_of(format->drivers.begin(), format->drivers.end(), [&](const std::string& driver) {
+                return std::find(names.begin(), names.end(), driver) != names.end();
+            });
+        if (!available) {
+            findings.push_back({Severity::Error,
+                                "This GDAL has no " + format->name + " driver, which " + path + " needs.",
+                                format->fix});
+            return;
+        }
+    }
+    if (!report.file->opened) {
+        findings.push_back({Severity::Error, "GDAL cannot open " + path + ": " + report.file->error,
+                            "Check that the file is complete and really is the format its name suggests."});
+    }
+}
+
 }
 
 std::vector<Finding> diagnose(const Report& report) {
     std::vector<Finding> findings;
     checkVariables(report, findings);
     checkModules(report, findings);
+    checkDrivers(report, findings);
+    checkFile(report, findings);
     checkCopies(report, Kind::Gdal, findings);
     checkCopies(report, Kind::Proj, findings);
 

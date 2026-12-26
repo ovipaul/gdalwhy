@@ -40,10 +40,13 @@ The program is `build/gdalwhy` (`build\Release\gdalwhy.exe` with Visual Studio).
 gdalwhy
 gdalwhy --python /path/to/env/bin/python
 gdalwhy --path /opt/gdal
+gdalwhy --file data.nc
+gdalwhy --formats
 ```
 
 `--python` chooses which interpreter to check. `--path` adds a directory or installation prefix
-to the search.
+to the search. `--file` explains why GDAL cannot open a file, and `--formats` lists the drivers
+it has.
 
 Output from a conda environment with `PROJ_DATA` set to a directory that does not exist
 (paths shortened):
@@ -75,13 +78,16 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
 - `GDAL_DATA`, `GDAL_DRIVER_PATH`, `PROJ_DATA` and `PROJ_LIB` pointing to the wrong place
 - A `proj.db` older than the one that ships with the PROJ library in use
 - Several versions on your search paths
+- GDAL plugins that are installed but cannot be loaded
+- With `--file`, whether GDAL has a driver for the file and what it reports when opening it
 
 ## Limits
 
 - It only finds libraries in the places above. Use `--path` for anything else.
 - Loading a library to ask its version runs that library's startup code. Each one is loaded in a
   separate process, so a crash does not stop the report.
-- It does not yet check for missing format drivers.
+- The driver and plugin checks need `osgeo` in the interpreter being checked.
+- `--file` recognizes formats by file extension.
 - It suggests fixes but never changes your system.
 
 ## Tests
@@ -93,7 +99,7 @@ ctest --test-dir build -C Release --output-on-failure
 The tests need Python 3 to generate their `proj.db` files. CI also runs `gdalwhy` against GDAL from
 Ubuntu packages and, on Windows, from conda-forge, and against an older GDAL Python package built
 with a newer system library. It also breaks NumPy support in two ways and confirms that the
-suggested fix repairs it.
+suggested fix repairs it, and it removes and breaks a real format plugin.
 
 ## License
 

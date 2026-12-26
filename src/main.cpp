@@ -13,12 +13,14 @@ namespace {
 using namespace gdalwhy;
 
 constexpr const char* usage =
-    "Usage: gdalwhy [--python PATH] [--path DIR]...\n"
+    "Usage: gdalwhy [--python PATH] [--path DIR]... [--file FILE] [--formats]\n"
     "\n"
     "Finds GDAL and PROJ installations and explains what is wrong with them.\n"
     "\n"
     "  --python PATH  check this interpreter instead of the first one on PATH\n"
     "  --path DIR     also search this directory or installation prefix\n"
+    "  --file FILE    explain why GDAL cannot open this file\n"
+    "  --formats      list the drivers this GDAL has\n"
     "  --version      print the version\n"
     "  --help         print this help\n"
     "\n"
@@ -51,7 +53,7 @@ void printLibraries(const Report& report, Kind kind) {
     }
 }
 
-void print(const Report& report, const std::vector<Finding>& findings) {
+void print(const Report& report, const std::vector<Finding>& findings, bool listFormats) {
     printLibraries(report, Kind::Gdal);
     printLibraries(report, Kind::Proj);
 
@@ -98,6 +100,20 @@ void print(const Report& report, const std::vector<Finding>& findings) {
         }
     }
 
+    if (report.drivers.checked) {
+        std::cout << "\nGDAL drivers: " << report.drivers.names.size() << "\n";
+        if (listFormats) {
+            for (const auto& name : report.drivers.names) {
+                std::cout << "  " << name << "\n";
+            }
+        }
+    } else if (listFormats) {
+        std::cout << "\nGDAL drivers: not available without a working osgeo\n";
+    }
+    if (report.file && report.file->opened) {
+        std::cout << "\nGDAL opened " << report.file->path.string() << "\n";
+    }
+
     std::cout << "\n";
     if (findings.empty()) {
         std::cout << "No problems found.\n";
@@ -120,6 +136,7 @@ int main(int argc, char** argv) {
     }
 
     Options options;
+    bool listFormats = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const std::string& argument = arguments[i];
         if (argument == "--help") {
@@ -134,6 +151,10 @@ int main(int argc, char** argv) {
             options.python = arguments[++i];
         } else if (argument == "--path" && i + 1 < arguments.size()) {
             options.extraPaths.emplace_back(arguments[++i]);
+        } else if (argument == "--file" && i + 1 < arguments.size()) {
+            options.file = arguments[++i];
+        } else if (argument == "--formats") {
+            listFormats = true;
         } else {
             std::cerr << "gdalwhy: bad argument: " << argument << "\n\n" << usage;
             return 2;
@@ -143,7 +164,7 @@ int main(int argc, char** argv) {
     try {
         const Report report = scan(options, selfPath(argv[0]));
         const std::vector<Finding> findings = diagnose(report);
-        print(report, findings);
+        print(report, findings, listFormats);
         for (const auto& finding : findings) {
             if (finding.severity == Severity::Error) {
                 return 1;

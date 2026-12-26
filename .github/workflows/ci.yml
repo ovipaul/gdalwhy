@@ -135,3 +135,41 @@ jobs:
           venv/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir --no-build-isolation "gdal==$(gdal-config --version)"
           build/gdalwhy --python venv/bin/python | tee report.txt
           venv/bin/python -c 'from osgeo import gdal_array'
+
+  plugins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: Create a netCDF file with a complete GDAL
+        run: |
+          "$CONDA/bin/conda" create -y -p "$RUNNER_TEMP/geo" -c conda-forge --override-channels python=3.12 gdal libgdal-netcdf
+          "$RUNNER_TEMP/geo/bin/python" -c "from osgeo import gdal; gdal.UseExceptions(); gdal.Translate('data.nc', gdal.GetDriverByName('MEM').Create('', 4, 4, 1), format='netCDF')"
+      - name: Opens the file
+        run: |
+          build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
+          cat report.txt
+          grep -q 'GDAL opened data.nc' report.txt
+      - name: Detects a plugin that cannot load
+        run: |
+          "$CONDA/bin/conda" remove -y -p "$RUNNER_TEMP/geo" --force libnetcdf
+          status=0
+          build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'gdal_netCDF.so cannot be loaded' report.txt
+      - name: Detects a missing driver
+        run: |
+          "$CONDA/bin/conda" remove -y -p "$RUNNER_TEMP/geo" --force libgdal-netcdf
+          status=0
+          build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'no netCDF driver' report.txt
+      - name: The suggested package restores it
+        run: |
+          "$CONDA/bin/conda" install -y -p "$RUNNER_TEMP/geo" -c conda-forge --override-channels libgdal-netcdf libnetcdf --force-reinstall
+          build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
+          cat report.txt
+          grep -q 'GDAL opened data.nc' report.txt

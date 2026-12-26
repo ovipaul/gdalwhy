@@ -42,6 +42,26 @@ struct PythonModule {
     std::string arrayError{};
 };
 
+struct BrokenPlugin {
+    std::filesystem::path path;
+    std::string error;
+};
+
+struct Drivers {
+    bool checked = false;
+    std::vector<std::string> names;
+    std::vector<BrokenPlugin> brokenPlugins;
+    std::string error;
+};
+
+// The data file given with --file.
+struct DataFile {
+    std::filesystem::path path;
+    bool exists = false;
+    bool opened = false;
+    std::string error;
+};
+
 struct Report {
     std::vector<Library> libraries;
     std::vector<Database> databases;
@@ -49,6 +69,8 @@ struct Report {
     std::optional<std::filesystem::path> python;
     std::string pythonError;
     std::vector<PythonModule> modules;
+    Drivers drivers;
+    std::optional<DataFile> file;
 };
 
 enum class Severity { Error, Warning };

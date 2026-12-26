@@ -11,6 +11,7 @@ namespace gdalwhy {
 struct Options {
     std::optional<std::filesystem::path> python;
     std::vector<std::filesystem::path> extraPaths;
+    std::optional<std::filesystem::path> file;
 };
 
 Report scan(const Options& options, const std::filesystem::path& self);

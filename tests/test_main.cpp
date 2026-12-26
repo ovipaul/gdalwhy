@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string>
 
+#include "formats.hpp"
 #include "library.hpp"
 #include "platform.hpp"
 #include "projdb.hpp"
@@ -116,6 +117,31 @@ void testArraySupport() {
     EXPECT(findings.size() == 1 && findings[0].fix.find("gdal==3.8.4") != std::string::npos);
 }
 
+void testDrivers() {
+    EXPECT(formatFor("data/a.NC") && formatFor("data/a.NC")->name == "netCDF");
+    EXPECT(!formatFor("a.unknown"));
+
+    Report report;
+    report.libraries.push_back(library(Kind::Gdal, "/a/libgdal.so", "3.9.0", false));
+    report.drivers.checked = true;
+    report.drivers.names = {"GTiff", "JP2KAK"};
+    report.file = DataFile{"a.nc", true, false, "not recognized"};
+    EXPECT(mentions(diagnose(report), "no netCDF driver"));
+
+    report.file = DataFile{"a.jp2", true, true, ""};
+    EXPECT(diagnose(report).empty());
+
+    report.file = DataFile{"a.tif", true, false, "truncated"};
+    EXPECT(mentions(diagnose(report), "cannot open a.tif: truncated"));
+
+    report.file = DataFile{"a.tif", false, false, ""};
+    EXPECT(mentions(diagnose(report), "does not exist"));
+
+    report.file.reset();
+    report.drivers.brokenPlugins.push_back({"/p/gdal_netCDF.so", "libnetcdf.so is missing"});
+    EXPECT(mentions(diagnose(report), "gdal_netCDF.so cannot be loaded"));
+}
+
 void testCopies() {
     Report report;
     report.libraries.push_back(library(Kind::Gdal, "/a/libgdal.so", "3.9.0", true));
@@ -150,6 +176,7 @@ int main(int argc, char** argv) {
     testOlderDatabase();
     testModules();
     testArraySupport();
+    testDrivers();
     testCopies();
     testRun(selfPath(argv[0]));
     return failures == 0 ? 0 : 1;
