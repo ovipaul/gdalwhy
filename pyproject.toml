@@ -1,0 +1,45 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "gdalwhy"
+dynamic = ["version"]
+description = "Finds out why your GDAL setup is broken"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Ovi Paul" }]
+requires-python = ">=3.8"
+keywords = ["gdal", "proj", "gis", "geospatial", "diagnostics"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: GIS",
+]
+
+[project.urls]
+Repository = "https://github.com/ovipaul/gdalwhy"
+Issues = "https://github.com/ovipaul/gdalwhy/issues"
+
+[tool.scikit-build]
+# The wheel holds a native program and no Python code, so it works with any Python 3.
+wheel.py-api = "py3"
+wheel.packages = []
+cmake.define.BUILD_TESTING = "OFF"
+cmake.define.CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "CMakeLists.txt"
+regex = 'project\(gdalwhy VERSION (?P<value>[0-9.]+)'
+
+[tool.cibuildwheel]
+build = "cp312-*"
+test-command = "gdalwhy --version"
+
+[tool.cibuildwheel.macos]
+archs = ["universal2"]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }

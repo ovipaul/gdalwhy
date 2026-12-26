@@ -28,7 +28,12 @@ add_executable(gdalwhy src/main.cpp)
 target_link_libraries(gdalwhy PRIVATE gdalwhy_core)
 target_compile_definitions(gdalwhy PRIVATE GDALWHY_VERSION="${PROJECT_VERSION}")
 
-install(TARGETS gdalwhy RUNTIME DESTINATION bin)
+# Inside a Python wheel the program goes where pip puts commands.
+if(SKBUILD)
+    install(TARGETS gdalwhy RUNTIME DESTINATION "${SKBUILD_SCRIPTS_DIR}")
+else()
+    install(TARGETS gdalwhy RUNTIME DESTINATION bin)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

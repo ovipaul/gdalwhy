@@ -105,4 +105,4 @@ an older `gdal.dll`.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/ovipaul/gdalwhy/blob/main/LICENSE).
