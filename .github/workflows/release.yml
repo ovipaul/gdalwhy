@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          # The oldest Ubuntu runner keeps the required glibc version low.
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            options: -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
+          - os: macos-latest
+            name: macos-universal
+            options: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          - os: windows-latest
+            name: windows-x86_64
+            options: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+        shell: bash
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        shell: bash
+        run: |
+          package="gdalwhy-$GITHUB_REF_NAME-${{ matrix.name }}"
+          mkdir "$package"
+          cp LICENSE README.md "$package"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp build/Release/gdalwhy.exe "$package"
+            7z a "$package.zip" "$package"
+          else
+            cp build/gdalwhy "$package"
+            tar -czf "$package.tar.gz" "$package"
+          fi
+          version="$("$package"/gdalwhy --version | tr -d '\r')"
+          test "v${version#gdalwhy }" = "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            gdalwhy-*.tar.gz
+            gdalwhy-*.zip
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: sha256sum gdalwhy-* > SHA256SUMS
+        working-directory: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

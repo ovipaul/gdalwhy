@@ -9,6 +9,20 @@ is wrong.
 
 It does not link against GDAL, so it runs even when GDAL does not.
 
+## Download
+
+Ready-built programs for Linux (x86_64), macOS (Intel and Apple silicon) and Windows (x86_64) are
+on the [releases page](https://github.com/ovipaul/gdalwhy/releases/latest). Unpack the archive and
+run `gdalwhy`.
+
+The programs are not code-signed. On macOS, remove the quarantine flag before the first run:
+
+```bash
+xattr -d com.apple.quarantine gdalwhy
+```
+
+On Windows, if SmartScreen blocks the program, choose **More info**, then **Run anyway**.
+
 ## Build
 
 You need CMake 3.16 or newer and a C++17 compiler.
