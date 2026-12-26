@@ -144,6 +144,8 @@ jobs:
       - run: cmake --build build
       - name: Create a netCDF file with a complete GDAL
         run: |
+          trap 'echo "::error::$(tail -n 15 setup.log | sed -z "s/\n/%0A/g")"' ERR
+          exec > >(tee setup.log) 2>&1
           "$CONDA/bin/conda" create -y -p "$RUNNER_TEMP/geo" -c conda-forge --override-channels python=3.12 gdal libgdal-netcdf
           "$RUNNER_TEMP/geo/bin/python" -c "from osgeo import gdal; gdal.UseExceptions(); gdal.Translate('data.nc', gdal.GetDriverByName('MEM').Create('', 4, 4, 1), format='netCDF')"
       - name: Opens the file
