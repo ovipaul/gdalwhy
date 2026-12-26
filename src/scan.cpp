@@ -41,6 +41,14 @@ def loaded():
         names.append(buffer.value)
     return names
 
+# A failed fallback import can hide the loader error that came first, so report the whole chain.
+def describe(error):
+    messages = []
+    while error is not None:
+        messages.insert(0, " ".join(str(error).split()))
+        error = error.__cause__ or error.__context__
+    return "; then ".join(messages)
+
 name = sys.argv[1]
 if name == "array":
     if importlib.util.find_spec("numpy") is None:
@@ -53,7 +61,7 @@ if name == "array":
     try:
         importlib.import_module("osgeo.gdal_array")
     except BaseException as error:
-        print("error=" + " ".join(str(error).split()))
+        print("error=" + describe(error))
     sys.exit()
 if name == "site":
     print("site=" + sysconfig.get_paths()["purelib"])
@@ -104,7 +112,7 @@ except Exception:
 try:
     importlib.import_module("osgeo.gdal" if name == "osgeo" else name)
 except BaseException as error:
-    print("error=" + " ".join(str(error).split()))
+    print("error=" + describe(error))
 for path in loaded():
     print("loaded=" + path)
 )PY";
