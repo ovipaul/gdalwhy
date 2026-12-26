@@ -58,6 +58,7 @@ if name == "array":
 if name == "site":
     print("site=" + sysconfig.get_paths()["purelib"])
     print("site=" + sysconfig.get_paths()["platlib"])
+    print("prefix=" + sys.prefix)
     sys.exit()
 if name == "drivers":
     from osgeo import gdal
@@ -303,6 +304,9 @@ void scanPython(Report& report, Scanner& scanner) {
         for (const auto& [key, value] : keyValues(site.output)) {
             if (key == "site") {
                 scanner.sitePackages(value);
+            } else if (key == "prefix") {
+                scanner.prefix(value, false);
+                scanner.prefix(fs::path(value) / "Library", false);
             }
         }
         for (const char* name : {"osgeo", "rasterio", "fiona", "pyogrio", "pyproj"}) {

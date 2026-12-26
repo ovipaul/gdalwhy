@@ -142,6 +142,20 @@ void testDrivers() {
     EXPECT(mentions(diagnose(report), "gdal_netCDF.so cannot be loaded"));
 }
 
+void testCollisions() {
+    Report report;
+    report.libraries.push_back(library(Kind::Gdal, "/env/Library/bin/gdal.dll", "3.12.0", false));
+    report.libraries.push_back(library(Kind::Gdal, "/env/site/osgeo/gdal.dll", "3.6.0", false));
+    report.modules.push_back({"osgeo", true, "DLL load failed while importing _gdal", "", {}});
+    EXPECT(mentions(diagnose(report), "sits inside the osgeo package"));
+
+    report.libraries[1].path = "/other/gdal.dll";
+    EXPECT(mentions(diagnose(report), "could be colliding"));
+
+    report.modules[0].error = "No module named numpy";
+    EXPECT(!mentions(diagnose(report), "could be colliding"));
+}
+
 void testCopies() {
     Report report;
     report.libraries.push_back(library(Kind::Gdal, "/a/libgdal.so", "3.9.0", true));
@@ -177,6 +191,7 @@ int main(int argc, char** argv) {
     testModules();
     testArraySupport();
     testDrivers();
+    testCollisions();
     testCopies();
     testRun(selfPath(argv[0]));
     return failures == 0 ? 0 : 1;

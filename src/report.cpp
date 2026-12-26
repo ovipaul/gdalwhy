@@ -166,6 +166,47 @@ void checkArraySupport(const Report& report, const PythonModule& module, const s
              "tool instead."});
 }
 
+// An import that fails in the dynamic loader usually means the wrong copy of a library was found.
+bool isLoaderError(const std::string& error) {
+    for (const char* text : {"DLL load failed", "undefined symbol", "Symbol not found"}) {
+        if (error.find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void checkCollisions(const Report& report, std::vector<Finding>& findings) {
+    std::vector<const Library*> copies;
+    for (const auto& library : report.libraries) {
+        if (library.kind == Kind::Gdal) {
+            copies.push_back(&library);
+        }
+    }
+    if (copies.size() < 2) {
+        return;
+    }
+    for (const Library* copy : copies) {
+        if (copy->path.parent_path().filename() == "osgeo") {
+            findings.push_back(
+                {Severity::Error,
+                 copy->path.string() + " sits inside the osgeo package, so it is loaded in place of "
+                                       "the GDAL the package was installed with.",
+                 "Move or delete that file, or reinstall the GDAL package."});
+            return;
+        }
+    }
+    std::string list;
+    for (const Library* copy : copies) {
+        list += (list.empty() ? "" : ", ") + copy->path.string();
+        if (!copy->version.empty()) {
+            list += " (" + copy->version + ")";
+        }
+    }
+    findings.push_back({Severity::Warning, "Several GDAL libraries could be colliding: " + list + ".",
+                        "Keep only the copy that matches the Python package."});
+}
+
 void checkModules(const Report& report, std::vector<Finding>& findings) {
     for (const auto& module : report.modules) {
         if (!module.installed) {
@@ -178,6 +219,9 @@ void checkModules(const Report& report, std::vector<Finding>& findings) {
                                 "Reinstall it into this interpreter: " + python +
                                     " -m pip install --force-reinstall --no-cache-dir " +
                                     (module.name == "osgeo" ? "gdal" : module.name)});
+            if (module.name == "osgeo" && isLoaderError(module.error)) {
+                checkCollisions(report, findings);
+            }
             continue;
         }
         if (module.name == "osgeo") {

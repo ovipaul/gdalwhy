@@ -176,3 +176,41 @@ jobs:
           build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
           cat report.txt
           grep -q 'GDAL opened data.nc' report.txt
+
+  windows-dll-conflict:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release
+      - name: Install two GDAL versions
+        shell: pwsh
+        run: |
+          $conda = "$env:CONDA\Scripts\conda.exe"
+          & $conda create -y -p "$env:RUNNER_TEMP\geo" -c conda-forge --override-channels python=3.12 gdal
+          & $conda create -y -p "$env:RUNNER_TEMP\old" -c conda-forge --override-channels libgdal=3.6
+      - name: Cause a DLL conflict
+        shell: pwsh
+        run: |
+          Copy-Item "$env:RUNNER_TEMP\old\Library\bin\gdal.dll" "$env:RUNNER_TEMP\geo\Lib\site-packages\osgeo\"
+          $output = & "$env:RUNNER_TEMP\geo\python.exe" -c "from osgeo import gdal" 2>&1 | Out-String
+          Write-Output $output
+          if ($output -notmatch 'DLL load failed') { throw "the conflict was not reproduced" }
+          exit 0
+      - name: Explains the conflict
+        shell: pwsh
+        run: |
+          build\Release\gdalwhy.exe --python "$env:RUNNER_TEMP\geo\python.exe" | Tee-Object report.txt
+          $status = $LASTEXITCODE
+          $text = Get-Content report.txt -Raw
+          if ($status -ne 1 -or $text -notmatch 'DLL load failed' -or $text -notmatch 'sits inside the osgeo package') {
+            Write-Output ("::error::" + ($text -replace "`r?`n", '%0A'))
+            exit 1
+          }
+          exit 0
+      - name: The suggested fix repairs it
+        shell: pwsh
+        run: |
+          Remove-Item "$env:RUNNER_TEMP\geo\Lib\site-packages\osgeo\gdal.dll"
+          build\Release\gdalwhy.exe --python "$env:RUNNER_TEMP\geo\python.exe"
+          if ($LASTEXITCODE -ne 0) { throw "still failing" }
