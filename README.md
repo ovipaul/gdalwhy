@@ -74,8 +74,9 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests need Python 3 to generate their `proj.db` files. CI also runs `gdalwhy` against the
-GDAL packaged by Ubuntu.
+The tests need Python 3 to generate their `proj.db` files. CI also runs `gdalwhy` against GDAL from
+Ubuntu packages and, on Windows, from conda-forge, and against an older GDAL Python package built
+with a newer system library.
 
 ## License
 
