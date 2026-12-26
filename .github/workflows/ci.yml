@@ -45,3 +45,52 @@ jobs:
           cat report.txt
           test "$status" -eq 1
           grep -q 'older database' report.txt
+
+  version-mismatch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgdal-dev python3-dev python3-venv
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - name: Install an older GDAL Python package than the system library
+        run: |
+          /usr/bin/python3 -m venv venv
+          venv/bin/pip install setuptools wheel
+          venv/bin/pip install --no-build-isolation gdal==3.6.4
+      - name: Detects the mismatch
+        run: |
+          status=0
+          build/gdalwhy --python venv/bin/python > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'Python package is 3.6.4 but it loads GDAL 3\.[78]' report.txt
+
+  windows-gdal:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release
+      - name: Install GDAL from conda-forge
+        shell: pwsh
+        run: '& "$env:CONDA\Scripts\conda.exe" create -y -p "$env:RUNNER_TEMP\geo" -c conda-forge --override-channels python=3.12 gdal'
+      - name: Detects a working installation
+        shell: pwsh
+        run: |
+          $geo = "$env:RUNNER_TEMP\geo"
+          build\Release\gdalwhy.exe --python "$geo\python.exe" --path "$geo\Library" | Tee-Object report.txt
+          if ($LASTEXITCODE -ne 0) { throw "expected no errors, got exit status $LASTEXITCODE" }
+          foreach ($pattern in 'gdal[0-9]*\.dll.*loaded by Python', 'proj_[0-9]+\.dll.*loaded by Python') {
+            if (-not (Select-String -Path report.txt -Pattern $pattern -Quiet)) { throw "missing: $pattern" }
+          }
+      - name: Detects an outdated proj.db
+        shell: pwsh
+        run: |
+          $geo = "$env:RUNNER_TEMP\geo"
+          python tests\make_fixtures.py fixtures
+          $env:PROJ_DATA = "$PWD\fixtures\old"
+          build\Release\gdalwhy.exe --python "$geo\python.exe" | Tee-Object report.txt
+          if ($LASTEXITCODE -ne 1) { throw "expected exit status 1, got $LASTEXITCODE" }
+          if (-not (Select-String -Path report.txt -Pattern 'older database' -Quiet)) { throw "not detected" }
+          exit 0
