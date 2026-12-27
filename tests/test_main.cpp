@@ -195,6 +195,9 @@ void testFixActions() {
     findings = diagnose(report);
     EXPECT(findings.at(0).actions.at(0).command.back() == "libgdal-netcdf=3.9.0");
 
+    report.installation.packages[1].missing = {"libnetcdf"};
+    EXPECT(diagnose(report).at(0).actions.at(0).command.back() == "libnetcdf");
+
     report.drivers.brokenPlugins.clear();
     report.drivers.checked = true;
     report.file = DataFile{"a.h5", true, false, ""};

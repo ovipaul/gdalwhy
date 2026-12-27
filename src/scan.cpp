@@ -308,9 +308,33 @@ std::string jsonString(const std::string& json, const std::string& key) {
     return close == std::string::npos ? "" : json.substr(open + 1, close - open - 1);
 }
 
+// The package names in a record's "depends" list, without virtual packages such as __glibc.
+std::vector<std::string> dependencies(const std::string& json) {
+    std::vector<std::string> names;
+    const auto key = json.find("\"depends\":");
+    const auto end = json.find(']', key);
+    if (key == std::string::npos || end == std::string::npos) {
+        return names;
+    }
+    for (auto open = json.find('"', key + 10); open < end;) {
+        const auto close = json.find('"', open + 1);
+        if (close == std::string::npos) {
+            break;
+        }
+        const std::string spec = json.substr(open + 1, close - open - 1);
+        const std::string name = spec.substr(0, spec.find(' '));
+        if (name.rfind("__", 0) != 0) {
+            names.push_back(name);
+        }
+        open = json.find('"', close + 1);
+    }
+    return names;
+}
+
 // GDAL's packages, from the records conda keeps as conda-meta/<name>-<version>-<build>.json.
 std::vector<CondaPackage> condaPackages(const fs::path& prefix) {
     std::vector<CondaPackage> packages;
+    std::set<std::string> installed;
     for (const auto& file : children(prefix / "conda-meta")) {
         std::string stem = file.stem().string();
         const auto build = stem.rfind('-');
@@ -321,6 +345,7 @@ std::vector<CondaPackage> condaPackages(const fs::path& prefix) {
         CondaPackage package;
         package.name = stem.substr(0, version);
         package.version = stem.substr(version + 1, build - version - 1);
+        installed.insert(package.name);
         if (package.name != "gdal" && package.name.rfind("libgdal", 0) != 0) {
             continue;
         }
@@ -337,7 +362,14 @@ std::vector<CondaPackage> condaPackages(const fs::path& prefix) {
                 package.plugins.push_back(json.substr(start, end - start));
             }
         }
+        package.missing = dependencies(json);
         packages.push_back(package);
+    }
+    for (auto& package : packages) {
+        auto& missing = package.missing;
+        missing.erase(std::remove_if(missing.begin(), missing.end(),
+                                     [&](const std::string& name) { return installed.count(name) != 0; }),
+                      missing.end());
     }
     return packages;
 }

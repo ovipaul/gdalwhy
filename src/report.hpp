@@ -68,6 +68,8 @@ struct CondaPackage {
     bool fromCondaForge = false;
     // File names of the GDAL plugins the package installs.
     std::vector<std::string> plugins;
+    // Dependencies conda has no record of, which reinstalling the package alone would not restore.
+    std::vector<std::string> missing{};
 };
 
 // How the interpreter being checked was set up, which decides what can safely change it.

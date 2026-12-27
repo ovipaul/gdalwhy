@@ -78,7 +78,7 @@ than `y` skips the problem. It then checks again and reports what is left.
 | --- | --- | --- |
 | GDAL Python package built for another GDAL, or broken NumPy support | Rebuilds the `gdal` package with `pip` | In a virtual environment, or a conda environment without conda's own `gdal` package |
 | Missing driver (with `--file`) | Installs the plugin package with `conda` | In a conda environment with GDAL from conda-forge |
-| Plugin that cannot load | Reinstalls its package with `conda` | In a conda environment with GDAL from conda-forge |
+| Plugin that cannot load | Reinstalls its package with `conda`, plus any dependency conda no longer has | In a conda environment with GDAL from conda-forge |
 | Stray `gdal.dll` inside `osgeo` | Renames it to `gdal.dll.disabled` | Always |
 
 Rebuilding with `pip` compiles the bindings, so it needs a C++ compiler and the GDAL headers.

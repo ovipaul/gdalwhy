@@ -128,6 +128,9 @@ std::vector<Action> condaInstall(const Report& report, const std::string& packag
         command.push_back("--force-reinstall");
     }
     command.push_back(package + "=" + gdal->version);
+    if (const CondaPackage* installed = condaPackage(report, package)) {
+        command.insert(command.end(), installed->missing.begin(), installed->missing.end());
+    }
     return {{command, {}}};
 }
 
