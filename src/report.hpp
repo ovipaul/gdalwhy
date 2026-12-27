@@ -80,6 +80,18 @@ struct Installation {
     std::vector<CondaPackage> packages;
 };
 
+// What building the gdal package with pip needs, checked for --pip.
+struct PipBuild {
+    bool windows = false;
+    bool pip = false;
+    bool externallyManaged = false;
+    bool pythonHeaders = false;
+    bool compiler = false;
+    // Empty when gdal-config was not found.
+    std::string gdalVersion{};
+    bool gdalHeaders = false;
+};
+
 struct Report {
     std::vector<Library> libraries;
     std::vector<Database> databases;
@@ -90,6 +102,7 @@ struct Report {
     std::vector<PythonModule> modules;
     Drivers drivers;
     std::optional<DataFile> file;
+    std::optional<PipBuild> pipBuild{};
 };
 
 enum class Severity { Error, Warning };

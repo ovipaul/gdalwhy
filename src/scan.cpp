@@ -68,6 +68,15 @@ if name == "site":
     print("site=" + sysconfig.get_paths()["platlib"])
     print("prefix=" + sys.prefix)
     sys.exit()
+if name == "build":
+    if importlib.util.find_spec("pip") is not None:
+        print("pip=1")
+    marker = os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")
+    if sys.prefix == sys.base_prefix and os.path.exists(marker):
+        print("managed=1")
+    if os.path.exists(os.path.join(sysconfig.get_paths()["include"], "Python.h")):
+        print("headers=1")
+    sys.exit()
 if name == "drivers":
     from osgeo import gdal
     gdal.AllRegister()
@@ -390,6 +399,53 @@ void readInstallation(Installation& installation, const fs::path& prefix) {
     }
 }
 
+bool hasCompiler() {
+    std::vector<std::string> candidates = {"c++", "g++", "clang++"};
+    if (const auto configured = env("CXX")) {
+        candidates = {configured->substr(0, configured->find(' '))};
+    }
+    // macOS ships a c++ that only fails until the command line tools are installed.
+    return std::any_of(candidates.begin(), candidates.end(), [](const std::string& compiler) {
+        return run({compiler, "--version"}).status == 0;
+    });
+}
+
+void readGdalConfig(PipBuild& build) {
+    const auto configured = env("GDAL_CONFIG");
+    const auto config = configured ? std::optional<fs::path>(*configured) : findOnPath("gdal-config");
+    if (!config) {
+        return;
+    }
+    const CommandResult version = run({config->string(), "--version"});
+    if (version.status != 0) {
+        return;
+    }
+    build.gdalVersion = version.output.substr(0, version.output.find_first_of("\r\n"));
+    std::istringstream flags(run({config->string(), "--cflags"}).output);
+    std::string flag;
+    while (flags >> flag) {
+        std::error_code error;
+        if (flag.rfind("-I", 0) == 0 && fs::is_regular_file(fs::path(flag.substr(2)) / "gdal.h", error)) {
+            build.gdalHeaders = true;
+        }
+    }
+}
+
+PipBuild checkPipBuild(const std::string& python, const fs::path& script) {
+    PipBuild build;
+#ifdef _WIN32
+    build.windows = true;
+#endif
+    for (const auto& [key, value] : keyValues(run({python, script.string(), "build"}).output)) {
+        build.pip |= key == "pip";
+        build.externallyManaged |= key == "managed";
+        build.pythonHeaders |= key == "headers";
+    }
+    build.compiler = hasCompiler();
+    readGdalConfig(build);
+    return build;
+}
+
 void scanPython(Report& report, Scanner& scanner) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path script =
@@ -433,6 +489,9 @@ void scanPython(Report& report, Scanner& scanner) {
                 checkDrivers(report, python, script);
             }
             report.modules.push_back(module);
+        }
+        if (report.pipBuild) {
+            report.pipBuild = checkPipBuild(python, script);
         }
     }
 
@@ -500,6 +559,10 @@ Report scan(const Options& options, const fs::path& self) {
     if (options.file) {
         std::error_code error;
         report.file = DataFile{*options.file, fs::exists(*options.file, error), false, ""};
+    }
+
+    if (options.pip) {
+        report.pipBuild = PipBuild{};
     }
 
     report.python = options.python;

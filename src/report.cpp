@@ -89,13 +89,16 @@ const CondaPackage* condaPackage(const Report& report, const std::string& name) 
     return nullptr;
 }
 
-// Rebuilds the GDAL bindings with pip. Offered only where pip owns them: a virtual environment,
-// or a conda environment without conda's own gdal package.
-std::vector<Action> rebuildBindings(const Report& report, const std::string& version) {
+// pip may change the GDAL package only in a virtual environment, or in a conda environment
+// without conda's own gdal package.
+bool pipOwnsBindings(const Report& report) {
     const Installation& installation = report.installation;
-    const bool pipOwned = installation.virtualEnvironment ||
-                          (installation.condaPrefix && condaPackage(report, "gdal") == nullptr);
-    if (!pipOwned || !report.python || version.empty()) {
+    return installation.virtualEnvironment ||
+           (installation.condaPrefix && condaPackage(report, "gdal") == nullptr);
+}
+
+std::vector<Action> rebuildBindings(const Report& report, const std::string& version) {
+    if (!pipOwnsBindings(report) || !report.python || version.empty()) {
         return {};
     }
     const std::string python = report.python->string();
@@ -367,12 +370,84 @@ void checkFile(const Report& report, std::vector<Finding>& findings) {
     }
 }
 
+bool hasWorkingBindings(const Report& report) {
+    return std::any_of(report.modules.begin(), report.modules.end(), [](const PythonModule& module) {
+        return module.name == "osgeo" && module.installed && module.error.empty();
+    });
+}
+
+void checkPipInstall(const Report& report, std::vector<Finding>& findings) {
+    if (!report.pipBuild || hasWorkingBindings(report)) {
+        return;
+    }
+    if (!report.python || !report.pythonError.empty()) {
+        findings.push_back({Severity::Error, "There is no working Python interpreter to install into.",
+                            "Pass --python with the interpreter you want GDAL in."});
+        return;
+    }
+    const PipBuild& build = *report.pipBuild;
+    const std::string python = report.python->string();
+    const std::string conda = "conda install -c conda-forge gdal";
+    if (build.windows) {
+        findings.push_back({Severity::Error,
+                            "The gdal package on PyPI has no ready-built version for Windows.",
+                            "Use conda instead: " + conda});
+        return;
+    }
+    const std::size_t before = findings.size();
+    const auto blocked = [&](const std::string& problem, const std::string& fix) {
+        findings.push_back({Severity::Error, problem, fix});
+    };
+    if (!build.pip) {
+        blocked(python + " has no pip.", "Run: " + python + " -m ensurepip");
+    }
+    if (build.externallyManaged) {
+        blocked("pip refuses to install into " + python + ", which the system manages.",
+                "Make a virtual environment first: " + python + " -m venv .venv");
+    }
+    if (build.gdalVersion.empty()) {
+        blocked("gdal-config was not found, so pip cannot find a GDAL library to build against.",
+                "Install the GDAL development package (libgdal-dev on Debian and Ubuntu, "
+                "gdal-devel on Fedora, brew install gdal on macOS), or use: " + conda);
+    } else if (!build.gdalHeaders) {
+        blocked("GDAL " + build.gdalVersion + " is installed without its C++ headers.",
+                "Install the GDAL development package (libgdal-dev or gdal-devel).");
+    }
+    if (!build.compiler) {
+        blocked("No working C++ compiler was found.",
+                "Install one (build-essential on Debian and Ubuntu, xcode-select --install on macOS).");
+    }
+    if (!build.pythonHeaders) {
+        blocked("The Python headers (Python.h) are missing.",
+                "Install them (python3-dev on Debian and Ubuntu, python3-devel on Fedora).");
+    }
+    if (findings.size() != before) {
+        return;
+    }
+    const std::string requirement = "gdal==" + build.gdalVersion;
+    std::vector<Action> actions;
+    if (pipOwnsBindings(report)) {
+        actions = {{{python, "-m", "pip", "install", "setuptools", "wheel", "numpy"}, {}},
+                   {{python, "-m", "pip", "install", "--no-cache-dir", "--no-build-isolation",
+                     requirement},
+                    {}}};
+    }
+    findings.push_back(
+        {Severity::Warning,
+         "The GDAL Python package is not working yet. This machine can build " + requirement +
+             ", the version that matches your GDAL library.",
+         "Run: " + python + " -m pip install setuptools wheel numpy, then " + python +
+             " -m pip install --no-cache-dir --no-build-isolation " + requirement,
+         actions});
+}
+
 }
 
 std::vector<Finding> diagnose(const Report& report) {
     std::vector<Finding> findings;
     checkVariables(report, findings);
     checkModules(report, findings);
+    checkPipInstall(report, findings);
     checkDrivers(report, findings);
     checkFile(report, findings);
     checkCopies(report, Kind::Gdal, findings);

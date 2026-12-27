@@ -207,6 +207,29 @@ void testFixActions() {
     EXPECT(diagnose(report).at(0).actions.empty());
 }
 
+void testPipInstall() {
+    Report report;
+    report.python = "/venv/bin/python";
+    report.installation.virtualEnvironment = true;
+    report.pipBuild = PipBuild{false, true, false, true, true, "3.8.4", true};
+    auto findings = diagnose(report);
+    EXPECT(mentions(findings, "can build gdal==3.8.4"));
+    EXPECT(findings.at(0).actions.size() == 2);
+
+    report.pipBuild->compiler = false;
+    report.pipBuild->gdalVersion.clear();
+    findings = diagnose(report);
+    EXPECT(mentions(findings, "gdal-config was not found"));
+    EXPECT(mentions(findings, "compiler"));
+    EXPECT(!mentions(findings, "can build"));
+
+    report.pipBuild->windows = true;
+    EXPECT(mentions(diagnose(report), "no ready-built version for Windows"));
+
+    report.modules.push_back({"osgeo", true, "", "3.8.4", {}});
+    EXPECT(!mentions(diagnose(report), "Windows"));
+}
+
 void testApply(const fs::path& fixtures) {
     const fs::path stray = fixtures / "stray.dll";
     const fs::path disabled = fixtures / "stray.dll.disabled";
@@ -250,6 +273,7 @@ int main(int argc, char** argv) {
     testCollisions();
     testCopies();
     testFixActions();
+    testPipInstall();
     testApply(argv[1]);
     testRun(selfPath(argv[0]));
     return failures == 0 ? 0 : 1;

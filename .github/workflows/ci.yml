@@ -79,6 +79,12 @@ jobs:
       - name: Install GDAL from conda-forge
         shell: pwsh
         run: '& "$env:CONDA\Scripts\conda.exe" create -y -p "$env:RUNNER_TEMP\geo" -c conda-forge --override-channels python=3.12 gdal'
+      - name: Points to conda for a Python without GDAL
+        shell: pwsh
+        run: |
+          build\Release\gdalwhy.exe --pip | Tee-Object report.txt
+          if (-not (Select-String -Path report.txt -Pattern 'no ready-built version for Windows' -Quiet)) { throw "not detected" }
+          exit 0
       - name: Detects a working installation
         shell: pwsh
         run: |
@@ -181,6 +187,40 @@ jobs:
           build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
           cat report.txt
           grep -q 'GDAL opened data.nc' report.txt
+
+  pip-install:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - run: /usr/bin/python3 -m venv venv
+      - name: Detects missing GDAL development files
+        run: |
+          status=0
+          build/gdalwhy --python venv/bin/python --pip > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'gdal-config was not found' report.txt
+      - run: sudo apt-get update && sudo apt-get install -y libgdal-dev python3-dev
+      - name: Detects a missing compiler
+        run: |
+          status=0
+          CXX=/nonexistent build/gdalwhy --python venv/bin/python --pip > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'No working C++ compiler' report.txt
+      - name: Detects a system-managed interpreter
+        run: |
+          status=0
+          build/gdalwhy --python /usr/bin/python3 --pip > report.txt || status=$?
+          cat report.txt
+          test "$status" -eq 1
+          grep -q 'which the system manages' report.txt
+      - name: Installs the matching version
+        run: |
+          echo y | build/gdalwhy --python venv/bin/python --pip --fix
+          venv/bin/python -c 'from osgeo import gdal_array'
 
   windows-dll-conflict:
     runs-on: windows-latest

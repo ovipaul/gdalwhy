@@ -62,12 +62,21 @@ gdalwhy --python /path/to/env/bin/python
 gdalwhy --path /opt/gdal
 gdalwhy --file data.nc
 gdalwhy --formats
+gdalwhy --pip
 gdalwhy --fix
 ```
 
 `--python` chooses which interpreter to check. `--path` adds a directory or installation prefix
 to the search. `--file` explains why GDAL cannot open a file, and `--formats` lists the drivers
 it has.
+
+### Before installing with pip
+
+`--pip` checks what `pip install gdal` needs when the package is missing or does not import: pip,
+an interpreter the system does not manage, the GDAL development files, a C++ compiler and the
+Python headers. When nothing is missing, it gives the command for the `gdal` version that matches
+your library, and `--pip --fix` can run it. On Windows it points you to conda, because the `gdal`
+package on PyPI has no ready-built version there.
 
 ### Applying fixes
 

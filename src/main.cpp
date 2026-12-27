@@ -16,7 +16,7 @@ namespace {
 using namespace gdalwhy;
 
 constexpr const char* usage =
-    "Usage: gdalwhy [--python PATH] [--path DIR]... [--file FILE] [--formats] [--fix]\n"
+    "Usage: gdalwhy [--python PATH] [--path DIR]... [--file FILE] [--formats] [--pip] [--fix]\n"
     "\n"
     "Finds GDAL and PROJ installations and explains what is wrong with them.\n"
     "\n"
@@ -24,6 +24,7 @@ constexpr const char* usage =
     "  --path DIR     also search this directory or installation prefix\n"
     "  --file FILE    explain why GDAL cannot open this file\n"
     "  --formats      list the drivers this GDAL has\n"
+    "  --pip          check whether pip can install the gdal package\n"
     "  --fix          offer to apply fixes, asking before each one\n"
     "  --version      print the version\n"
     "  --help         print this help\n"
@@ -129,6 +130,13 @@ void print(const Report& report, const std::vector<Finding>& findings, bool list
         std::cout << "\nGDAL opened " << report.file->path.string() << "\n";
     }
 
+    const bool works = std::any_of(report.modules.begin(), report.modules.end(), [](const auto& m) {
+        return m.name == "osgeo" && m.installed && m.error.empty();
+    });
+    if (report.pipBuild && works) {
+        std::cout << "\nThe gdal package is already installed and imports.\n";
+    }
+
     std::cout << "\n";
     printFindings(findings);
 }
@@ -170,6 +178,8 @@ int main(int argc, char** argv) {
             options.file = arguments[++i];
         } else if (argument == "--formats") {
             listFormats = true;
+        } else if (argument == "--pip") {
+            options.pip = true;
         } else if (argument == "--fix") {
             fix = true;
         } else {
