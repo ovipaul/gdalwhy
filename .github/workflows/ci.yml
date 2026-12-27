@@ -159,9 +159,6 @@ jobs:
           grep -q 'GDAL opened data.nc' report.txt
       - name: Detects and fixes a plugin that cannot load
         run: |
-          exec > >(tee step.log) 2>&1
-          trap 'echo "::error::$(tail -c 3500 step.log | sed -z "s/%/%25/g;s/\n/%0A/g")"' ERR
-          set -E
           "$CONDA/bin/conda" remove -y -p "$RUNNER_TEMP/geo" --force libnetcdf
           status=0
           build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" > report.txt || status=$?
