@@ -65,6 +65,10 @@ jobs:
           cat report.txt
           test "$status" -eq 1
           grep -q 'Python package is 3.6.4 but it loads GDAL 3\.[78]' report.txt
+      - name: Fixes it
+        run: |
+          echo y | build/gdalwhy --python venv/bin/python --fix
+          venv/bin/python -c 'from osgeo import gdal; assert gdal.__version__ != "3.6.4"'
 
   windows-gdal:
     runs-on: windows-latest
@@ -130,10 +134,9 @@ jobs:
           cat report.txt
           test "$status" -eq 1
           grep -q 'osgeo.gdal_array cannot be imported' report.txt
-      - name: The suggested fix repairs it
+      - name: Fixes it
         run: |
-          venv/bin/python -m pip install --force-reinstall --no-deps --no-cache-dir --no-build-isolation "gdal==$(gdal-config --version)"
-          build/gdalwhy --python venv/bin/python | tee report.txt
+          echo y | build/gdalwhy --python venv/bin/python --fix
           venv/bin/python -c 'from osgeo import gdal_array'
 
   plugins:
@@ -154,7 +157,7 @@ jobs:
           build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
           cat report.txt
           grep -q 'GDAL opened data.nc' report.txt
-      - name: Detects a plugin that cannot load
+      - name: Detects and fixes a plugin that cannot load
         run: |
           "$CONDA/bin/conda" remove -y -p "$RUNNER_TEMP/geo" --force libnetcdf
           status=0
@@ -162,7 +165,11 @@ jobs:
           cat report.txt
           test "$status" -eq 1
           grep -q 'gdal_netCDF.so cannot be loaded' report.txt
-      - name: Detects a missing driver
+          yes | CONDA_EXE="$CONDA/bin/conda" build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc --fix | tee report.txt
+          build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
+          cat report.txt
+          grep -q 'GDAL opened data.nc' report.txt
+      - name: Detects and fixes a missing driver
         run: |
           "$CONDA/bin/conda" remove -y -p "$RUNNER_TEMP/geo" --force libgdal-netcdf
           status=0
@@ -170,9 +177,7 @@ jobs:
           cat report.txt
           test "$status" -eq 1
           grep -q 'no netCDF driver' report.txt
-      - name: The suggested package restores it
-        run: |
-          "$CONDA/bin/conda" install -y -p "$RUNNER_TEMP/geo" -c conda-forge --override-channels libgdal-netcdf libnetcdf --force-reinstall
+          yes | CONDA_EXE="$CONDA/bin/conda" build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc --fix | tee report.txt
           build/gdalwhy --python "$RUNNER_TEMP/geo/bin/python" --file data.nc > report.txt
           cat report.txt
           grep -q 'GDAL opened data.nc' report.txt
@@ -208,9 +213,9 @@ jobs:
             exit 1
           }
           exit 0
-      - name: The suggested fix repairs it
+      - name: Fixes it
         shell: pwsh
         run: |
-          Remove-Item "$env:RUNNER_TEMP\geo\Lib\site-packages\osgeo\gdal.dll"
-          build\Release\gdalwhy.exe --python "$env:RUNNER_TEMP\geo\python.exe"
+          "y" | build\Release\gdalwhy.exe --python "$env:RUNNER_TEMP\geo\python.exe" --fix
           if ($LASTEXITCODE -ne 0) { throw "still failing" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\geo\Lib\site-packages\osgeo\gdal.dll.disabled")) { throw "not renamed" }

@@ -42,6 +42,23 @@ std::string quote(const std::string& argument) {
 }
 #endif
 
+std::string commandLine(const std::vector<std::string>& arguments) {
+    std::string command;
+    for (const auto& argument : arguments) {
+        command += quote(argument) + " ";
+    }
+    return command;
+}
+
+// cmd.exe strips the outermost pair of quotes from the whole command line.
+std::string forShell(const std::string& command) {
+#ifdef _WIN32
+    return "\"" + command + "\"";
+#else
+    return command;
+#endif
+}
+
 }
 
 std::optional<std::string> env(const std::string& name) {
@@ -118,15 +135,9 @@ std::optional<fs::path> findOnPath(const std::string& program) {
 }
 
 CommandResult run(const std::vector<std::string>& arguments) {
-    std::string command;
-    for (const auto& argument : arguments) {
-        command += quote(argument) + " ";
-    }
-    command += "2>&1";
+    const std::string command = forShell(commandLine(arguments) + "2>&1");
 
 #ifdef _WIN32
-    // cmd.exe strips the outermost pair of quotes from the whole command line.
-    command = "\"" + command + "\"";
     FILE* pipe = _popen(command.c_str(), "r");
 #else
     FILE* pipe = popen(command.c_str(), "r");
@@ -148,6 +159,10 @@ CommandResult run(const std::vector<std::string>& arguments) {
     result.status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
     return result;
+}
+
+bool runAttached(const std::vector<std::string>& arguments) {
+    return std::system(forShell(commandLine(arguments)).c_str()) == 0;
 }
 
 }

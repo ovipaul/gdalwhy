@@ -80,9 +80,69 @@ std::vector<const Library*> librariesInUse(const Report& report) {
     return used;
 }
 
+const CondaPackage* condaPackage(const Report& report, const std::string& name) {
+    for (const auto& package : report.installation.packages) {
+        if (package.name == name) {
+            return &package;
+        }
+    }
+    return nullptr;
+}
+
+// Rebuilds the GDAL bindings with pip. Offered only where pip owns them: a virtual environment,
+// or a conda environment without conda's own gdal package.
+std::vector<Action> rebuildBindings(const Report& report, const std::string& version) {
+    const Installation& installation = report.installation;
+    const bool pipOwned = installation.virtualEnvironment ||
+                          (installation.condaPrefix && condaPackage(report, "gdal") == nullptr);
+    if (!pipOwned || !report.python || version.empty()) {
+        return {};
+    }
+    const std::string python = report.python->string();
+    return {{{python, "-m", "pip", "install", "setuptools", "wheel"}, {}},
+            {{python, "-m", "pip", "install", "--force-reinstall", "--no-deps", "--no-cache-dir",
+              "--no-build-isolation", "gdal==" + version},
+             {}}};
+}
+
+// Installs a package into the interpreter's conda environment, keeping its GDAL version.
+std::vector<Action> condaInstall(const Report& report, const std::string& package,
+                                 bool reinstall) {
+    const Installation& installation = report.installation;
+    const CondaPackage* gdal = condaPackage(report, "libgdal-core");
+    if (gdal == nullptr) {
+        gdal = condaPackage(report, "libgdal");
+    }
+    if (!installation.condaPrefix || !installation.conda || gdal == nullptr ||
+        !gdal->fromCondaForge || package.empty()) {
+        return {};
+    }
+    std::vector<std::string> command = {installation.conda->string(),
+                                        "install",
+                                        "--prefix",
+                                        installation.condaPrefix->string(),
+                                        "--channel",
+                                        "conda-forge",
+                                        "--override-channels"};
+    if (reinstall) {
+        command.push_back("--force-reinstall");
+    }
+    command.push_back(package + "=" + gdal->version);
+    return {{command, {}}};
+}
+
+std::string unsetCommand(const std::string& variable) {
+#ifdef _WIN32
+    return "Remove-Item Env:" + variable;
+#else
+    return "unset " + variable;
+#endif
+}
+
 void checkVariables(const Report& report, std::vector<Finding>& findings) {
     for (const auto& variable : report.variables) {
-        const std::string unset = "Unset " + variable.name + ", or point it at the matching directory.";
+        const std::string unset = "Run \"" + unsetCommand(variable.name) +
+                                  "\" in your shell, or point it at the matching directory.";
         if (!variable.directoryExists) {
             findings.push_back({Severity::Error,
                                 variable.name + " points to " + variable.value + ", which does not exist.",
@@ -148,13 +208,14 @@ void checkArraySupport(const Report& report, const PythonModule& module, const s
     if (module.arrayError.empty()) {
         return;
     }
-    std::string requirement = "gdal";
+    std::string version;
     for (const auto& path : module.loaded) {
         const Library* library = libraryAt(report, path);
         if (library != nullptr && library->kind == Kind::Gdal && !library->version.empty()) {
-            requirement += "==" + library->version;
+            version = library->version;
         }
     }
+    const std::string requirement = version.empty() ? "gdal" : "gdal==" + version;
     findings.push_back(
         {Severity::Error,
          "osgeo.gdal_array cannot be imported with NumPy " + module.numpyVersion + ": " +
@@ -163,7 +224,8 @@ void checkArraySupport(const Report& report, const PythonModule& module, const s
              " -m pip install setuptools wheel, then " + python +
              " -m pip install --force-reinstall --no-deps --no-cache-dir --no-build-isolation " +
              requirement + ". If GDAL came from conda or a system package, reinstall it with that "
-             "tool instead."});
+             "tool instead.",
+         rebuildBindings(report, version)});
 }
 
 // An import that fails in the dynamic loader usually means the wrong copy of a library was found.
@@ -192,7 +254,8 @@ void checkCollisions(const Report& report, std::vector<Finding>& findings) {
                 {Severity::Error,
                  copy->path.string() + " sits inside the osgeo package, so it is loaded in place of "
                                        "the GDAL the package was installed with.",
-                 "Move or delete that file, or reinstall the GDAL package."});
+                 "Move or delete that file, or reinstall the GDAL package.",
+                 {{{}, copy->path}}});
             return;
         }
     }
@@ -240,7 +303,8 @@ void checkModules(const Report& report, std::vector<Finding>& findings) {
                     {Severity::Error,
                      "The GDAL Python package is " + module.packageVersion + " but it loads GDAL " +
                          library->version + " from " + library->path.string() + ".",
-                     python + " -m pip install --force-reinstall --no-cache-dir gdal==" + library->version});
+                     python + " -m pip install --force-reinstall --no-cache-dir gdal==" + library->version,
+                     rebuildBindings(report, library->version)});
             }
         }
     }
@@ -248,9 +312,17 @@ void checkModules(const Report& report, std::vector<Finding>& findings) {
 
 void checkDrivers(const Report& report, std::vector<Finding>& findings) {
     for (const auto& plugin : report.drivers.brokenPlugins) {
+        const std::string file = plugin.path.filename().string();
+        std::string owner;
+        for (const auto& package : report.installation.packages) {
+            if (std::count(package.plugins.begin(), package.plugins.end(), file) != 0) {
+                owner = package.name;
+            }
+        }
         findings.push_back({Severity::Error,
                             "GDAL plugin " + plugin.path.string() + " cannot be loaded: " + plugin.error,
-                            "Reinstall the package that provides this plugin and its dependencies."});
+                            "Reinstall the package that provides this plugin and its dependencies.",
+                            condaInstall(report, owner, true)});
     }
     if (!report.drivers.error.empty()) {
         findings.push_back({Severity::Error, "GDAL drivers could not be checked: " + report.drivers.error,
@@ -282,7 +354,7 @@ void checkFile(const Report& report, std::vector<Finding>& findings) {
         if (!available) {
             findings.push_back({Severity::Error,
                                 "This GDAL has no " + format->name + " driver, which " + path + " needs.",
-                                format->fix});
+                                format->fix, condaInstall(report, format->package, false)});
             return;
         }
     }

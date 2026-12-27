@@ -298,6 +298,66 @@ void checkDrivers(Report& report, const std::string& python, const fs::path& scr
     }
 }
 
+std::string jsonString(const std::string& json, const std::string& key) {
+    const auto name = json.find("\"" + key + "\":");
+    if (name == std::string::npos) {
+        return "";
+    }
+    const auto open = json.find('"', name + key.size() + 3);
+    const auto close = json.find('"', open + 1);
+    return close == std::string::npos ? "" : json.substr(open + 1, close - open - 1);
+}
+
+// GDAL's packages, from the records conda keeps as conda-meta/<name>-<version>-<build>.json.
+std::vector<CondaPackage> condaPackages(const fs::path& prefix) {
+    std::vector<CondaPackage> packages;
+    for (const auto& file : children(prefix / "conda-meta")) {
+        std::string stem = file.stem().string();
+        const auto build = stem.rfind('-');
+        const auto version = build == std::string::npos ? build : stem.rfind('-', build - 1);
+        if (file.extension() != ".json" || version == std::string::npos) {
+            continue;
+        }
+        CondaPackage package;
+        package.name = stem.substr(0, version);
+        package.version = stem.substr(version + 1, build - version - 1);
+        if (package.name != "gdal" && package.name.rfind("libgdal", 0) != 0) {
+            continue;
+        }
+        std::ifstream input(file);
+        std::ostringstream content;
+        content << input.rdbuf();
+        const std::string json = content.str();
+        package.fromCondaForge = jsonString(json, "channel").find("conda-forge") != std::string::npos;
+        const std::string folder = "gdalplugins/";
+        for (auto at = json.find(folder); at != std::string::npos; at = json.find(folder, at + 1)) {
+            const auto start = at + folder.size();
+            const auto end = json.find('"', start);
+            if (end != std::string::npos) {
+                package.plugins.push_back(json.substr(start, end - start));
+            }
+        }
+        packages.push_back(package);
+    }
+    return packages;
+}
+
+void readInstallation(Installation& installation, const fs::path& prefix) {
+    std::error_code error;
+    installation.virtualEnvironment = fs::is_regular_file(prefix / "pyvenv.cfg", error);
+    if (!fs::is_directory(prefix / "conda-meta", error)) {
+        return;
+    }
+    installation.condaPrefix = prefix;
+    installation.packages = condaPackages(prefix);
+    const auto configured = env("CONDA_EXE");
+    if (configured && fs::is_regular_file(*configured, error)) {
+        installation.conda = *configured;
+    } else {
+        installation.conda = findOnPath("conda");
+    }
+}
+
 void scanPython(Report& report, Scanner& scanner) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path script =
@@ -315,6 +375,7 @@ void scanPython(Report& report, Scanner& scanner) {
             } else if (key == "prefix") {
                 scanner.prefix(value, false);
                 scanner.prefix(fs::path(value) / "Library", false);
+                readInstallation(report.installation, value);
             }
         }
         for (const char* name : {"osgeo", "rasterio", "fiona", "pyogrio", "pyproj"}) {

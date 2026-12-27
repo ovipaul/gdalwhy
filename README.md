@@ -62,11 +62,27 @@ gdalwhy --python /path/to/env/bin/python
 gdalwhy --path /opt/gdal
 gdalwhy --file data.nc
 gdalwhy --formats
+gdalwhy --fix
 ```
 
 `--python` chooses which interpreter to check. `--path` adds a directory or installation prefix
 to the search. `--file` explains why GDAL cannot open a file, and `--formats` lists the drivers
 it has.
+
+### Applying fixes
+
+`--fix` shows the steps for each problem it can repair and asks before running them. Anything other
+than `y` skips the problem. It then checks again and reports what is left.
+
+| Problem | What `--fix` does | When it is offered |
+| --- | --- | --- |
+| GDAL Python package built for another GDAL, or broken NumPy support | Rebuilds the `gdal` package with `pip` | In a virtual environment, or a conda environment without conda's own `gdal` package |
+| Missing driver (with `--file`) | Installs the plugin package with `conda` | In a conda environment with GDAL from conda-forge |
+| Plugin that cannot load | Reinstalls its package with `conda` | In a conda environment with GDAL from conda-forge |
+| Stray `gdal.dll` inside `osgeo` | Renames it to `gdal.dll.disabled` | Always |
+
+Rebuilding with `pip` compiles the bindings, so it needs a C++ compiler and the GDAL headers.
+Environment variables are not changed, because a program cannot change the shell that started it.
 
 The exit status is 0 when there are no errors, 1 when there are, and 2 for bad arguments.
 
@@ -93,7 +109,7 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
   separate process, so a crash does not stop the report.
 - The driver and plugin checks need `osgeo` in the interpreter being checked.
 - `--file` recognizes formats by file extension.
-- It suggests fixes but never changes your system.
+- It changes nothing unless you run it with `--fix` and answer `y`.
 
 ## Tests
 
@@ -102,7 +118,8 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 The tests need Python 3 to generate their `proj.db` files. CI runs them on Linux, macOS and
-Windows, and runs `gdalwhy` against GDAL from Ubuntu packages and from conda-forge.
+Windows, and runs `gdalwhy` against GDAL from Ubuntu packages and from conda-forge. It also breaks
+setups in the ways listed above and checks that each `--fix` repairs them.
 
 ## License
 

@@ -62,12 +62,29 @@ struct DataFile {
     std::string error;
 };
 
+struct CondaPackage {
+    std::string name;
+    std::string version;
+    bool fromCondaForge = false;
+    // File names of the GDAL plugins the package installs.
+    std::vector<std::string> plugins;
+};
+
+// How the interpreter being checked was set up, which decides what can safely change it.
+struct Installation {
+    bool virtualEnvironment = false;
+    std::optional<std::filesystem::path> condaPrefix;
+    std::optional<std::filesystem::path> conda;
+    std::vector<CondaPackage> packages;
+};
+
 struct Report {
     std::vector<Library> libraries;
     std::vector<Database> databases;
     std::vector<Variable> variables;
     std::optional<std::filesystem::path> python;
     std::string pythonError;
+    Installation installation;
     std::vector<PythonModule> modules;
     Drivers drivers;
     std::optional<DataFile> file;
@@ -75,10 +92,18 @@ struct Report {
 
 enum class Severity { Error, Warning };
 
+// One step of an automatic fix: either a command to run or a file to move out of the way.
+struct Action {
+    std::vector<std::string> command;
+    std::filesystem::path disable;
+};
+
 struct Finding {
     Severity severity;
     std::string problem;
     std::string fix;
+    // Empty when the fix has to be made by hand.
+    std::vector<Action> actions{};
 };
 
 std::vector<Finding> diagnose(const Report& report);

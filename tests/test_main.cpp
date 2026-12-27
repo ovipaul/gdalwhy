@@ -1,7 +1,9 @@
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
+#include "fix.hpp"
 #include "formats.hpp"
 #include "library.hpp"
 #include "platform.hpp"
@@ -168,6 +170,57 @@ void testCopies() {
     EXPECT(mentions(diagnose(Report{}), "No GDAL library"));
 }
 
+void testFixActions() {
+    Report report;
+    report.libraries.push_back(library(Kind::Gdal, "/env/lib/libgdal.so", "3.9.0", false));
+    report.modules.push_back({"osgeo", true, "", "3.8.4", {"/env/lib/libgdal.so"}});
+    report.python = "/env/bin/python";
+    EXPECT(diagnose(report).at(0).actions.empty());
+
+    report.installation.virtualEnvironment = true;
+    auto findings = diagnose(report);
+    EXPECT(findings.at(0).actions.size() == 2);
+    EXPECT(findings.at(0).actions.at(1).command.back() == "gdal==3.9.0");
+
+    report.installation.virtualEnvironment = false;
+    report.installation.condaPrefix = "/env";
+    report.installation.conda = "/conda/bin/conda";
+    report.installation.packages = {{"gdal", "3.9.0", true, {}}};
+    EXPECT(diagnose(report).at(0).actions.empty());
+
+    report.modules.clear();
+    report.installation.packages = {{"libgdal-core", "3.9.0", true, {}},
+                                    {"libgdal-netcdf", "3.9.0", true, {"gdal_netCDF.so"}}};
+    report.drivers.brokenPlugins = {{"/env/lib/gdalplugins/gdal_netCDF.so", "missing"}};
+    findings = diagnose(report);
+    EXPECT(findings.at(0).actions.at(0).command.back() == "libgdal-netcdf=3.9.0");
+
+    report.drivers.brokenPlugins.clear();
+    report.drivers.checked = true;
+    report.file = DataFile{"a.h5", true, false, ""};
+    EXPECT(diagnose(report).at(0).actions.at(0).command.back() == "libgdal-hdf5=3.9.0");
+
+    report.installation.packages[0].fromCondaForge = false;
+    EXPECT(diagnose(report).at(0).actions.empty());
+}
+
+void testApply(const fs::path& fixtures) {
+    const fs::path stray = fixtures / "stray.dll";
+    const fs::path disabled = fixtures / "stray.dll.disabled";
+    fs::remove(disabled);
+    std::ofstream(stray) << "dll";
+    const std::vector<Finding> findings = {{Severity::Error, "stray", "move it", {{{}, stray}}}};
+
+    std::istringstream no("\n");
+    std::ostringstream output;
+    EXPECT(!applyFixes(findings, no, output));
+    EXPECT(fs::exists(stray));
+
+    std::istringstream yes("y\n");
+    EXPECT(applyFixes(findings, yes, output));
+    EXPECT(!fs::exists(stray) && fs::exists(disabled));
+}
+
 void testRun(const fs::path& self) {
     const CommandResult result = run({self.string(), "--echo", "two words"});
     EXPECT(result.status == 3);
@@ -193,6 +246,8 @@ int main(int argc, char** argv) {
     testDrivers();
     testCollisions();
     testCopies();
+    testFixActions();
+    testApply(argv[1]);
     testRun(selfPath(argv[0]));
     return failures == 0 ? 0 : 1;
 }
