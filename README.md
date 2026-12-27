@@ -1,5 +1,7 @@
 # gdalwhy
 
+[![CI](https://github.com/ovipaul/gdalwhy/actions/workflows/ci.yml/badge.svg)](https://github.com/ovipaul/gdalwhy/actions/workflows/ci.yml)
+
 Finds out why your GDAL setup is broken.
 
 Most GDAL errors come from pieces that do not match: several copies of GDAL or PROJ on one
@@ -8,6 +10,24 @@ different library version. `gdalwhy` lists what is installed, shows what is in u
 is wrong.
 
 It does not link against GDAL, so it runs even when GDAL does not.
+
+![gdalwhy reporting that PROJ_DATA points to a missing directory, then finding no problems once it is unset](docs/demo.svg)
+
+The recording shows real output from a conda environment on macOS, with paths shortened.
+
+## Breakages it explains
+
+CI creates each of these and checks that `gdalwhy` reports it.
+
+| What is broken | What `gdalwhy` reports | Suggested fix |
+| --- | --- | --- |
+| `PROJ_DATA` names a directory that does not exist | `PROJ_DATA points to <dir>, which does not exist.` | Unset it, or point it at the matching directory |
+| `PROJ_DATA` selects a `proj.db` from an older PROJ | `... PROJ will reject the older database.` | Unset it, or point it at the matching directory |
+| The GDAL Python package was built for another GDAL | `The GDAL Python package is 3.6.4 but it loads GDAL <version> from <path>.` | `pip install --force-reinstall` the matching `gdal` version |
+| The bindings were built without NumPy, or against NumPy 1 | `osgeo.gdal_array cannot be imported with NumPy <version>: ...` | Rebuild the bindings against the installed NumPy |
+| On Windows, an old `gdal.dll` causes `DLL load failed` | `<path> sits inside the osgeo package, so it is loaded in place of the GDAL the package was installed with.` | Move or delete the file, or reinstall the package |
+| A format plugin is missing one of its libraries | `GDAL plugin <path> cannot be loaded: <error>` | Reinstall the package that provides the plugin |
+| The driver for a file is not installed (`--file data.nc`) | `This GDAL has no netCDF driver, which data.nc needs.` | Install the package with that driver, such as `libgdal-netcdf` from conda-forge |
 
 ## Download
 
@@ -48,22 +68,6 @@ gdalwhy --formats
 to the search. `--file` explains why GDAL cannot open a file, and `--formats` lists the drivers
 it has.
 
-Output from a conda environment with `PROJ_DATA` set to a directory that does not exist
-(paths shortened):
-
-```text
-GDAL libraries
-  3.12.3  ~/envs/geo/lib/libgdal.38.3.12.3.dylib  [loaded by Python]
-
-PROJ libraries
-  9.7.1  ~/envs/geo/lib/libproj.25.9.7.1.dylib  [loaded by Python]
-
-...
-
-ERROR: PROJ_DATA points to /nope, which does not exist.
-  Fix: Unset PROJ_DATA, or point it at the matching directory.
-```
-
 The exit status is 0 when there are no errors, 1 when there are, and 2 for bad arguments.
 
 ## What it checks
@@ -97,11 +101,8 @@ The exit status is 0 when there are no errors, 1 when there are, and 2 for bad a
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests need Python 3 to generate their `proj.db` files. CI also runs `gdalwhy` against GDAL from
-Ubuntu packages and, on Windows, from conda-forge, and against an older GDAL Python package built
-with a newer system library. It also breaks NumPy support in two ways and confirms that the
-suggested fix repairs it, and it removes and breaks a real format plugin. On Windows it causes a `DLL load failed` error with
-an older `gdal.dll`.
+The tests need Python 3 to generate their `proj.db` files. CI runs them on Linux, macOS and
+Windows, and runs `gdalwhy` against GDAL from Ubuntu packages and from conda-forge.
 
 ## License
 
